@@ -1,5 +1,5 @@
 local MOD_NAME = "Glitched Crown — 5 Second Cycle"
-local MOD_VERSION = "1.0.1"
+local MOD_VERSION = "1.0.2"
 
 local UPDATES_PER_SECOND = 30
 local SWITCH_SECONDS = 5
@@ -191,15 +191,7 @@ local function applySelectedItem(pickup, state)
     end
 end
 
-local function isPaused()
-    local ok, paused = pcall(function()
-        return Game():IsPaused()
-    end)
-
-    return ok and paused == true
-end
-
-local function processPickup(pickup, advance, paused)
+local function processPickup(pickup, advance)
     if not pickup or pickup.Variant ~= PickupVariant.PICKUP_COLLECTIBLE then
         return
     end
@@ -209,7 +201,7 @@ local function processPickup(pickup, advance, paused)
         return
     end
 
-    if advance and not paused then
+    if advance then
         CycleController.Step(state)
     end
 
@@ -239,9 +231,6 @@ mod:AddCallback(ModCallbacks.MC_POST_UPDATE, function()
         return
     end
 
-    -- Query pause state once per global update, not once per pedestal.
-    local paused = isPaused()
-
     for _, entity in ipairs(entities) do
         if entity.Type == EntityType.ENTITY_PICKUP
             and entity.Variant == PickupVariant.PICKUP_COLLECTIBLE
@@ -251,7 +240,7 @@ mod:AddCallback(ModCallbacks.MC_POST_UPDATE, function()
             end)
 
             if pickupOk and pickup then
-                processPickup(pickup, true, paused)
+                processPickup(pickup, true)
             end
         end
     end
@@ -262,7 +251,18 @@ end)
 mod:AddCallback(
     ModCallbacks.MC_PRE_PICKUP_COLLISION,
     function(_, pickup)
-        processPickup(pickup, false, false)
+        processPickup(pickup, false)
+        return nil
+    end,
+    PickupVariant.PICKUP_COLLECTIBLE
+)
+
+-- Isaac can advance Glitched Crown rapidly while paused. MC_POST_UPDATE stops
+-- during pause, but the render hook still runs and keeps the visible item fixed.
+mod:AddCallback(
+    ModCallbacks.MC_PRE_PICKUP_RENDER,
+    function(_, pickup)
+        processPickup(pickup, false)
         return nil
     end,
     PickupVariant.PICKUP_COLLECTIBLE
