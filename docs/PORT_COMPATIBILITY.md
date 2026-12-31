@@ -21,7 +21,7 @@ Target: https://tboi.online/ and its public source repository, [chiikabu/the-bro
 
 The newer Workshop slowdown uses `GetCollectibleCycle()` and `RemoveCollectibleCycle()` to take over the cycle. The second method is absent from the inspected browser-port source.
 
-This mod instead keeps the list returned by `GetCollectibleCycle()`, tracks a 150-update timer, and after normal entity updates:
+This mod instead snapshots the list returned by `GetCollectibleCycle()` once (prepending the currently displayed subtype if it is not in that list), tracks a 150-update timer, and after normal entity updates:
 1. Sets the pedestal's real `SubType` to the selected item.
 2. Replaces only the collectible icon sheet on sprite layer 1 when necessary.
 3. Re-applies the same subtype in `MC_PRE_PICKUP_RENDER` (including during pause) and `MC_PRE_PICKUP_COLLISION` immediately before the normal pickup handler.
@@ -33,7 +33,7 @@ It does not use `Morph()`, spawn phantom pickups, reroll the pool, or rewrite pr
 
 This method is based on the exposed API and inspected callback order, but it has not yet been verified inside a live tboi.online run. A direct property assignment may not refresh every visual or shop-price side effect on every game build. The ZIP must be tested in the browser before calling the mod release-ready.
 
-The hidden-item guard leaves the question-mark spritesheet alone so Curse of the Blind is not bypassed. The cycle controller accepts the number of cycle entries returned by the game instead of assuming exactly five, because some builds/mod combinations have reported a different list length.
+The controller only activates while a player in the run owns Glitched Crown. The hidden-item guard leaves the question-mark spritesheet alone so Curse of the Blind is not bypassed. The cycle controller accepts the number of cycle entries returned by the game instead of assuming exactly five, because some builds/mod combinations have reported a different list length.
 
 ## Reference API documentation
 
