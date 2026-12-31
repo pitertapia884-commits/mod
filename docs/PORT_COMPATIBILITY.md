@@ -11,7 +11,7 @@ Target: https://tboi.online/ and its public source repository, [chiikabu/the-bro
   - `MC_PRE_PICKUP_UPDATE`
   - `MC_PRE_PICKUP_RENDER`
   - `MC_POST_PICKUP_COLLISION`
-  - `MC_PRE_PICKUP_COLLISION`
+  - `MC_PRE_PICKUP_RENDER` and `MC_PRE_PICKUP_COLLISION`
 - `MC_POST_UPDATE` is used by the port's own REPENTOGON lab scripts and callback layer.
 - The same source snapshot does **not** implement `EntityPickup:RemoveCollectibleCycle()`. The only code-search hit is its name in the REPENTOGON API-name list, not an implementation.
 - The port's `IsBlind()` implementation reads sprite layer 1 and its spritesheet path. This supports using that same layer for collectible artwork.
@@ -24,7 +24,8 @@ The newer Workshop slowdown uses `GetCollectibleCycle()` and `RemoveCollectibleC
 This mod instead keeps the list returned by `GetCollectibleCycle()`, tracks a 150-update timer, and after normal entity updates:
 1. Sets the pedestal's real `SubType` to the selected item.
 2. Replaces only the collectible icon sheet on sprite layer 1 when necessary.
-3. Re-applies the same subtype in `MC_PRE_PICKUP_COLLISION` immediately before the normal pickup handler.
+3. Re-applies the same subtype in `MC_PRE_PICKUP_RENDER` (including during pause) and `MC_PRE_PICKUP_COLLISION` immediately before the normal pickup handler.
+4. Advances the timer only in `MC_POST_UPDATE`, which the Isaac Lua API documents as 30 times per second and not called during pause.
 
 It does not use `Morph()`, spawn phantom pickups, reroll the pool, or rewrite price/seed/options fields.
 
