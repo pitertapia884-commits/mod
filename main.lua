@@ -1,9 +1,7 @@
 local MOD_NAME = "Glitched Crown — 5 Second Cycle"
-local MOD_VERSION = "1.0.2"
+local MOD_VERSION = "1.0.3"
 
-local UPDATES_PER_SECOND = 30
-local SWITCH_SECONDS = 5
-local SWITCH_FRAMES = UPDATES_PER_SECOND * SWITCH_SECONDS
+local SWITCH_FRAMES = 150
 local DATA_KEY = "glitchedCrownFiveSecondCycle"
 
 local mod = RegisterMod(MOD_NAME, 1)
@@ -14,9 +12,38 @@ local warnedGetter = false
 local warnedSubtype = false
 local warnedSprite = false
 local loggedPedestals = 0
+local hasCrown = false
 
 local function log(message)
     Isaac.DebugString("[GC-5S] " .. message)
+end
+
+local function updateCrownOwnership()
+    local ok, playerCount = pcall(function()
+        return Game():GetNumPlayers()
+    end)
+
+    if not ok or type(playerCount) ~= "number" then
+        playerCount = 1
+    end
+
+    hasCrown = false
+    for index = 0, math.max(0, playerCount - 1) do
+        local playerOk, player = pcall(function()
+            return Isaac.GetPlayer(index)
+        end)
+
+        if playerOk and player then
+            local ownsOk, owns = pcall(function()
+                return player:HasCollectible(CollectibleType.COLLECTIBLE_GLITCHED_CROWN)
+            end)
+
+            if ownsOk and owns then
+                hasCrown = true
+                return
+            end
+        end
+    end
 end
 
 local function readCycle(pickup)
@@ -57,14 +84,6 @@ local function readCycle(pickup)
     return valid
 end
 
-local function cycleSignature(cycle)
-    local parts = {}
-    for index, itemId in ipairs(cycle) do
-        parts[index] = tostring(itemId)
-    end
-    return table.concat(parts, ",")
-end
-
 local function getState(pickup)
     local dataOk, data = pcall(function()
         return pickup:GetData()
@@ -73,31 +92,51 @@ local function getState(pickup)
         return nil
     end
 
+    -- Snapshot the native cycle once. REPENTOGON's getter can describe the
+    -- remaining items rather than a stable list including the current one;
+    -- prepend the currently displayed item when it is absent so the first
+    -- five-second interval starts from what the player actually sees.
+    local state = data[DATA_KEY]
+    if type(state) == "table" then
+        return state
+    end
+
     local cycle = readCycle(pickup)
     if not cycle then
-        data[DATA_KEY] = nil
         return nil
     end
 
-    local signature = cycleSignature(cycle)
-    local state = data[DATA_KEY]
-
-    if type(state) ~= "table" or state.signature ~= signature then
-        state = CycleController.New(cycle, pickup.SubType, SWITCH_FRAMES)
-        state.signature = signature
-        data[DATA_KEY] = state
-
-        loggedPedestals = loggedPedestals + 1
-        log(
-            "controlling pedestal "
-            .. loggedPedestals
-            .. " with "
-            .. #cycle
-            .. " item(s); interval = "
-            .. SWITCH_FRAMES
-            .. " updates"
-        )
+    local currentItem = tonumber(pickup.SubType)
+    local containsCurrent = false
+    for _, itemId in ipairs(cycle) do
+        if itemId == currentItem then
+            containsCurrent = true
+            break
+        end
     end
+
+    if currentItem and currentItem > 0 and not containsCurrent then
+        local configOk, config = pcall(function()
+            return itemConfig:GetCollectible(currentItem)
+        end)
+        if configOk and config then
+            table.insert(cycle, 1, currentItem)
+        end
+    end
+
+    state = CycleController.New(cycle, currentItem, SWITCH_FRAMES)
+    data[DATA_KEY] = state
+
+    loggedPedestals = loggedPedestals + 1
+    log(
+        "controlling pedestal "
+        .. loggedPedestals
+        .. " with "
+        .. #cycle
+        .. " item(s); interval = "
+        .. SWITCH_FRAMES
+        .. " updates"
+    )
 
     return state
 end
@@ -192,7 +231,7 @@ local function applySelectedItem(pickup, state)
 end
 
 local function processPickup(pickup, advance)
-    if not pickup or pickup.Variant ~= PickupVariant.PICKUP_COLLECTIBLE then
+    if not hasCrown or not pickup or pickup.Variant ~= PickupVariant.PICKUP_COLLECTIBLE then
         return
     end
 
@@ -210,19 +249,23 @@ end
 
 mod:AddCallback(ModCallbacks.MC_POST_GAME_STARTED, function()
     loggedPedestals = 0
+    updateCrownOwnership()
     log(
         "loaded v" .. MOD_VERSION
-        .. "; target interval = "
-        .. SWITCH_SECONDS
-        .. " seconds ("
+        .. "; target interval = 5 seconds ("
         .. SWITCH_FRAMES
         .. " game updates)"
     )
 end)
 
--- The browser port supports MC_POST_UPDATE. MC_POST_PICKUP_UPDATE is not part
--- of the inspected pickup hook table, so process room pickups here instead.
+-- A global update is used because the browser port does not expose
+-- MC_POST_PICKUP_UPDATE. The player inventory check happens once per tick.
 mod:AddCallback(ModCallbacks.MC_POST_UPDATE, function()
+    updateCrownOwnership()
+    if not hasCrown then
+        return
+    end
+
     local ok, entities = pcall(function()
         return Isaac.GetRoomEntities()
     end)
@@ -246,19 +289,8 @@ mod:AddCallback(ModCallbacks.MC_POST_UPDATE, function()
     end
 end)
 
--- Re-apply the selected subtype immediately before the game's pickup handler.
--- Returning nil leaves the normal collision and pickup logic untouched.
-mod:AddCallback(
-    ModCallbacks.MC_PRE_PICKUP_COLLISION,
-    function(_, pickup)
-        processPickup(pickup, false)
-        return nil
-    end,
-    PickupVariant.PICKUP_COLLECTIBLE
-)
-
--- Isaac can advance Glitched Crown rapidly while paused. MC_POST_UPDATE stops
--- during pause, but the render hook still runs and keeps the visible item fixed.
+-- The original crown accelerates while paused. POST_UPDATE stops during pause,
+-- so PRE_RENDER keeps the chosen sprite/subtype locked without advancing time.
 mod:AddCallback(
     ModCallbacks.MC_PRE_PICKUP_RENDER,
     function(_, pickup)
@@ -268,4 +300,14 @@ mod:AddCallback(
     PickupVariant.PICKUP_COLLECTIBLE
 )
 
-log("script registered; waiting for Glitched Crown pedestals")
+-- Apply the same selection immediately before the vanilla pickup handler.
+mod:AddCallback(
+    ModCallbacks.MC_PRE_PICKUP_COLLISION,
+    function(_, pickup)
+        processPickup(pickup, false)
+        return nil
+    end,
+    PickupVariant.PICKUP_COLLECTIBLE
+)
+
+log("script registered; waiting for Glitched Crown")
