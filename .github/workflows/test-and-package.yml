@@ -1,0 +1,33 @@
+name: Test and package mod
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lua-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Lua and zip
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lua5.4 zip unzip
+      - name: Test cycle controller
+        run: lua5.4 tests/test_cycle_controller.lua
+      - name: Build import ZIP
+        run: bash build.sh
+      - name: Verify ZIP contents
+        run: |
+          unzip -Z1 dist/glitched-crown-5-seconds.zip > /tmp/zip-contents.txt
+          grep -Fx 'metadata.xml' /tmp/zip-contents.txt
+          grep -Fx 'main.lua' /tmp/zip-contents.txt
+          grep -Fx 'cycle_controller.lua' /tmp/zip-contents.txt
+      - name: Upload import ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: glitched-crown-5-seconds
+          path: dist/glitched-crown-5-seconds.zip
+          if-no-files-found: error
