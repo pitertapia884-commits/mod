@@ -1,7 +1,9 @@
 local MOD_NAME = "Glitched Crown — 5 Second Cycle"
-local MOD_VERSION = "1.0.0"
+local MOD_VERSION = "1.0.1"
 
-local SWITCH_FRAMES = 150
+local UPDATES_PER_SECOND = 30
+local SWITCH_SECONDS = 5
+local SWITCH_FRAMES = UPDATES_PER_SECOND * SWITCH_SECONDS
 local DATA_KEY = "glitchedCrownFiveSecondCycle"
 
 local mod = RegisterMod(MOD_NAME, 1)
@@ -9,8 +11,8 @@ local CycleController = include("cycle_controller")
 local itemConfig = Isaac.GetItemConfig()
 
 local warnedGetter = false
+local warnedSubtype = false
 local warnedSprite = false
-local warnedItemConfig = false
 local loggedPedestals = 0
 
 local function log(message)
@@ -126,16 +128,16 @@ local function applySelectedItem(pickup, state)
         return
     end
 
-    -- Keep the actual pickup subtype aligned with the icon. This is a direct
-    -- property write, not Morph(), so price/wait/seed/option data stays intact.
+    -- Set the real pickup subtype without Morph(), preserving the pickup's
+    -- existing seed, price, wait, touched state, and option-group fields.
     if pickup.SubType ~= selected then
         local subtypeOk, subtypeError = pcall(function()
             pickup.SubType = selected
         end)
 
         if not subtypeOk then
-            if not warnedGetter then
-                warnedGetter = true
+            if not warnedSubtype then
+                warnedSubtype = true
                 log("could not set pickup.SubType: " .. tostring(subtypeError))
             end
             return
@@ -197,7 +199,7 @@ local function isPaused()
     return ok and paused == true
 end
 
-local function processPickup(pickup, advance)
+local function processPickup(pickup, advance, paused)
     if not pickup or pickup.Variant ~= PickupVariant.PICKUP_COLLECTIBLE then
         return
     end
@@ -207,7 +209,7 @@ local function processPickup(pickup, advance)
         return
     end
 
-    if advance and not isPaused() then
+    if advance and not paused then
         CycleController.Step(state)
     end
 
@@ -218,19 +220,16 @@ mod:AddCallback(ModCallbacks.MC_POST_GAME_STARTED, function()
     loggedPedestals = 0
     log(
         "loaded v" .. MOD_VERSION
-        .. "; target interval = 5 seconds ("
+        .. "; target interval = "
+        .. SWITCH_SECONDS
+        .. " seconds ("
         .. SWITCH_FRAMES
         .. " game updates)"
     )
 end)
 
-mod:AddCallback(ModCallbacks.MC_POST_NEW_ROOM, function()
-    -- Per-pickup state is stored on each entity and naturally disappears with
-    -- the room's pickups. No global cycle index leaks into the next room.
-end)
-
 -- The browser port supports MC_POST_UPDATE. MC_POST_PICKUP_UPDATE is not part
--- of the inspected pickup hook table, so we process room pickups here instead.
+-- of the inspected pickup hook table, so process room pickups here instead.
 mod:AddCallback(ModCallbacks.MC_POST_UPDATE, function()
     local ok, entities = pcall(function()
         return Isaac.GetRoomEntities()
@@ -239,6 +238,9 @@ mod:AddCallback(ModCallbacks.MC_POST_UPDATE, function()
     if not ok or type(entities) ~= "table" then
         return
     end
+
+    -- Query pause state once per global update, not once per pedestal.
+    local paused = isPaused()
 
     for _, entity in ipairs(entities) do
         if entity.Type == EntityType.ENTITY_PICKUP
@@ -249,7 +251,7 @@ mod:AddCallback(ModCallbacks.MC_POST_UPDATE, function()
             end)
 
             if pickupOk and pickup then
-                processPickup(pickup, true)
+                processPickup(pickup, true, paused)
             end
         end
     end
@@ -260,7 +262,7 @@ end)
 mod:AddCallback(
     ModCallbacks.MC_PRE_PICKUP_COLLISION,
     function(_, pickup)
-        processPickup(pickup, false)
+        processPickup(pickup, false, false)
         return nil
     end,
     PickupVariant.PICKUP_COLLECTIBLE
